@@ -1,0 +1,159 @@
+Content Broadcasting System - Architecture Notes
+
+1. Authentication & RBAC Flow
+   The system uses JWT-based authentication with access and refresh tokens. When a user logs in, an access token (short-lived) and a refresh token (long-lived) are generated. The access token is used to authorize API requests, while the refresh token is stored in Redis to manage session validity.
+
+Role-Based Access Control (RBAC) is implemented to restrict access:
+
+* Teacher: Can upload and view their own content.
+* Principal: Can approve or reject content.
+* Student (or public): Can only view live content.
+
+Middleware is used to decode the token and attach user details (id, role) to the request object. Based on the role, access to routes is controlled.
+
+---
+
+2. Subject-Based System Design
+   Content is organized based on subjects such as Math, Science, etc. Each subject can have multiple content items uploaded by a teacher. During retrieval, content is grouped by subject, and each subject has its own independent rotation logic.
+
+This ensures:
+
+* Isolation of content per subject
+* Independent scheduling and rotation
+* Scalable addition of new subjects without affecting existing logic
+
+---
+
+3. Upload Handling Approach
+   File uploads are handled using Multer with Cloudinary storage integration. When a teacher uploads content:
+
+* File is uploaded directly to Cloudinary
+* The returned URL is stored in the database
+* Metadata such as title, subject, startTime, endTime, and rotationDuration is stored
+
+Validation includes:
+
+* Required fields check
+* File presence validation
+* Date format validation
+* Future time enforcement
+
+---
+
+4. Approval Workflow Design
+   Uploaded content follows a lifecycle:
+   uploaded → pending → approved / rejected
+
+* When a teacher uploads content, it is marked as "pending"
+* Principals can review all pending content
+* Principal can approve or reject content
+* If rejected, a reason is stored and visible to the teacher
+
+Notifications are generated for principals when new content is uploaded.
+
+---
+
+5. Scheduling / Rotation Logic (VERY IMPORTANT)
+   The system implements a time-based rotation mechanism.
+
+Conditions for content to be active:
+
+* status must be "approved"
+* current time must be between startTime and endTime
+
+For each subject:
+
+* All valid content is grouped
+* Content is sorted by startTime
+* A base start time (earliest startTime) is selected
+
+Rotation logic:
+index = floor((currentTime - baseStartTime) / rotationDuration) % totalContentCount
+
+This ensures:
+
+* Content rotates at fixed intervals (e.g., every 5 minutes)
+* Rotation loops continuously
+* Each subject rotates independently
+
+Example:
+If 3 contents exist for Math with 5-minute duration:
+2:00 → Content A
+2:05 → Content B
+2:10 → Content C
+2:15 → Content A (loop continues)
+
+---
+
+6. Database Design Decisions
+   Main tables:
+
+* Users (id, name, email, password, role)
+* Contents (id, title, subject, fileUrl, startTime, endTime, rotationDuration, status, uploadedBy)
+* Notifications (id, message, type, userId, isRead)
+
+Key decisions:
+
+* Foreign key relationship between Content and User
+* Status field to manage lifecycle
+* Rotation duration stored per content (subject-level usage)
+
+---
+
+7. Folder Structure
+   The project follows a modular structure:
+
+* controllers/ → business logic
+* models/ → database models
+* routes/ → API route definitions
+* middleware/ → authentication & validation
+* config/ → cloudinary, database config
+
+
+This separation ensures maintainability and scalability.
+
+---
+
+8. Middleware Usage
+   Middleware is used for:
+
+* Authentication (JWT verification)
+* Role-based access control
+* Error handling
+* File upload handling (Multer)
+
+The "protect" middleware extracts the token and attaches user info to req.user.
+
+9. Scalability Approach
+   To support large-scale usage:
+
+* Caching:
+  Frequently accessed live content can be cached using Redis to reduce database load.
+
+* CDN:
+  Cloudinary serves content via CDN for faster delivery.
+
+* Database Optimization:
+  Indexing on fields like status, startTime, endTime, and uploadedBy improves query performance.
+  
+  ------------PostMan Api--------------
+  METHOD: POST
+  http://localhost:3000/api/auth/register
+  http://localhost:3000/api/auth/login
+  
+  /********Teacher********/
+  METHOD POST
+  http://localhost:3000/api/content/upload
+  
+  METHOD GET
+  http://localhost:3000/api/content/my
+  
+  /**********Principal**************/
+  METHOD: PATCH
+  ----you pass content id-------
+  http://localhost:3000/api/auth/id/approve
+  
+  /***********student*******/
+  http://localhost:3000/api/content/live/teacherid
+
+
